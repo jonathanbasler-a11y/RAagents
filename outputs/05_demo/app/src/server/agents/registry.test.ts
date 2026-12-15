@@ -466,4 +466,45 @@ describe('background reading', () => {
     expect(getAgent('labels')?.background?.title).toBe('Elsewhere');
     expect(listPublicAgents().find((agent) => agent.id === 'labels')?.examplePrompts[0]).toBe('Asked from elsewhere?');
   });
+
+  describe('private copies ignore it (production wiring, no explicit env)', () => {
+    const QUESTION = 'Which private question?';
+    const writeDemo = () => writeBackground(bgDir(), 'labels', `# Paper\nBody.\n## Demo questions\n- ${QUESTION}\n`);
+    const examplePrompts = () => listPublicAgents().find((agent) => agent.id === 'labels')?.examplePrompts ?? [];
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('a hosted notice hides it from getAgent and the public examples', () => {
+      writeSpecs(layout, fixtureSpecs());
+      useLayoutAsApp();
+      vi.stubEnv('AGENT_BACKGROUND_DIR', bgDir());
+      writeDemo();
+      vi.stubEnv('RAAGENTS_HOSTED_NOTICE', 'Shared copy.');
+
+      expect(getAgent('labels')?.background).toBeUndefined();
+      expect(examplePrompts()).not.toContain(QUESTION);
+    });
+
+    it('sign-in turned on hides it, with no hosted notice', () => {
+      writeSpecs(layout, fixtureSpecs());
+      writeDemo();
+      vi.stubEnv('RAAGENTS_ADMIN_PASSWORD', 'a-long-enough-password');
+
+      const registry = loadRegistry({ specsDir: layout.specsDir, publicDir: layout.publicDir, backgroundDir: bgDir() });
+
+      expect(registry.get('labels')?.background).toBeUndefined();
+    });
+
+    it('control: with neither set the same file is attached', () => {
+      writeSpecs(layout, fixtureSpecs());
+      useLayoutAsApp();
+      vi.stubEnv('AGENT_BACKGROUND_DIR', bgDir());
+      writeDemo();
+
+      expect(getAgent('labels')?.background?.title).toBe('Paper');
+      expect(examplePrompts()).toContain(QUESTION);
+    });
+  });
 });

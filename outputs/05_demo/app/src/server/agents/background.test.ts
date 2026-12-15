@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BACKGROUND_MAX_CHARS,
   BACKGROUND_MAX_QUESTIONS,
+  backgroundReadingAllowed,
   parseBackground,
   readBackground,
   resolveBackgroundDir,
@@ -147,6 +148,30 @@ describe('readBackground: hosted copy', () => {
     for (const notice of ['', '   ', '\n\t']) {
       expect(readBackground(dir, 'label', { RAAGENTS_HOSTED_NOTICE: notice })).toEqual({ kind: 'ok', background: expect.anything() });
     }
+  });
+});
+
+describe('backgroundReadingAllowed', () => {
+  it('is true on a local copy without sign-in', () => {
+    expect(backgroundReadingAllowed({})).toBe(true);
+  });
+
+  it('is false with a hosted notice', () => {
+    expect(backgroundReadingAllowed({ RAAGENTS_HOSTED_NOTICE: 'Shared copy.' })).toBe(false);
+  });
+
+  it('is false when sign-in is on', () => {
+    expect(backgroundReadingAllowed({ RAAGENTS_ADMIN_PASSWORD: 'a-long-enough-password' })).toBe(false);
+  });
+
+  it('is false when sign-in is misconfigured', () => {
+    expect(backgroundReadingAllowed({ RAAGENTS_ADMIN_PASSWORD: 'short' })).toBe(false);
+    expect(backgroundReadingAllowed({ RAAGENTS_REQUIRE_SIGN_IN: '1' })).toBe(false);
+  });
+
+  it('reads the process environment by default', () => {
+    vi.stubEnv('RAAGENTS_HOSTED_NOTICE', 'Shared copy.');
+    expect(backgroundReadingAllowed()).toBe(false);
   });
 });
 

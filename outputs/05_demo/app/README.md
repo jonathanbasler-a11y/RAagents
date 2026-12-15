@@ -95,7 +95,7 @@ Options:
 
 ## Background reading for an agent (local only)
 
-An agent can be given a document to know, kept on this computer and never in the repository: put it in `.data/background/<agent id>.md` (for Lena, `label.md`), or in the folder named by `AGENT_BACKGROUND_DIR`. Git ignores `.data/`, so material that must not be published can go there. Background reading works on a local copy only: a hosted copy (one with `RAAGENTS_HOSTED_NOTICE` set) ignores it, whatever `AGENT_BACKGROUND_DIR` says. The file:
+An agent can be given a document to know, kept on this computer and never in the repository: put it in `.data/background/<agent id>.md` (for Lena, `label.md`), or in the folder named by `AGENT_BACKGROUND_DIR`. Git ignores `.data/`, so material that must not be published can go there. Background reading works only on a local copy without sign-in: a copy with sign-in, or with `RAAGENTS_HOSTED_NOTICE` set, ignores it silently, whatever `AGENT_BACKGROUND_DIR` says. The file:
 
 ```markdown
 # Title of the document

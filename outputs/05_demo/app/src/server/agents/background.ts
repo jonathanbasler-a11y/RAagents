@@ -1,6 +1,7 @@
 import 'server-only';
 import { readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { readAccessSetting } from '@/server/access-gate';
 import { isHostedCopy } from '@/server/hosted';
 import type { AgentBackground } from '@/shared/contracts';
 
@@ -76,13 +77,22 @@ export function parseBackground(raw: string): ParsedBackground {
 }
 
 /**
+ * Whether background reading may be loaded at all: only on a local copy without sign-in. A hosted notice blocks it, and so
+ * does sign-in that is on or misconfigured (a copy people reach over a network). Anything but a plain "off" fails closed.
+ */
+export function backgroundReadingAllowed(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return !isHostedCopy(env) && readAccessSetting(env).state === 'off';
+}
+
+/**
  * `<dir>/<id>.md`: none when the folder or the file does not exist; skipped (with the reason) when it cannot be read or parsed.
- * On a hosted copy it is always none and no file is touched (see below).
+ * On a copy that is not local-without-sign-in it is always none and no file is touched (see below).
  */
 export function readBackground(dir: string, id: string, env: Readonly<Record<string, string | undefined>> = process.env): BackgroundRead {
-  // Hard guard: storage and settings on the copy hosted for a team are readable by a whole group, so private background
-  // reading must never be loaded there, whatever AGENT_BACKGROUND_DIR says. It stays on the owner's Mac copy.
-  if (isHostedCopy(env)) return { kind: 'none' };
+  // Hard guard, failing closed: storage and settings on a copy shared with a team are readable by a whole group, so private
+  // background reading must never be loaded there, whatever AGENT_BACKGROUND_DIR says. It works only on the owner's local
+  // copy, which runs without sign-in; a hosted notice, or sign-in on or misconfigured, ignores it silently.
+  if (!backgroundReadingAllowed(env)) return { kind: 'none' };
   const file = join(dir, `${id}.md`);
   let raw: string;
   try {
