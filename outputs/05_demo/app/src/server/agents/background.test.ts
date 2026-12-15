@@ -123,6 +123,33 @@ describe('readBackground', () => {
   });
 });
 
+describe('readBackground: hosted copy', () => {
+  beforeEach(() => {
+    writeFileSync(path.join(dir, 'label.md'), DOC);
+  });
+
+  it('reads the file on a copy that is not hosted (the fixture works)', () => {
+    expect(readBackground(dir, 'label', {})).toEqual({ kind: 'ok', background: expect.objectContaining({ title: 'A 2017 strategy paper' }) });
+  });
+
+  it('finds nothing on a hosted copy, even when AGENT_BACKGROUND_DIR names the folder', () => {
+    const env = { RAAGENTS_HOSTED_NOTICE: 'Shared copy.', AGENT_BACKGROUND_DIR: dir };
+    expect(readBackground(dir, 'label', env)).toEqual({ kind: 'none' });
+  });
+
+  it('touches no file on a hosted copy: an entry that would be skipped when read is still none', () => {
+    mkdirSync(path.join(dir, 'clin.md'));
+    expect(readBackground(dir, 'clin', {})).toEqual({ kind: 'skipped', reason: expect.stringMatching(/cannot read/) });
+    expect(readBackground(dir, 'clin', { RAAGENTS_HOSTED_NOTICE: 'Shared copy.' })).toEqual({ kind: 'none' });
+  });
+
+  it('counts a blank or whitespace notice as not hosted', () => {
+    for (const notice of ['', '   ', '\n\t']) {
+      expect(readBackground(dir, 'label', { RAAGENTS_HOSTED_NOTICE: notice })).toEqual({ kind: 'ok', background: expect.anything() });
+    }
+  });
+});
+
 describe('readBackground: size', () => {
   it('skips, without reading it, a file far larger than the text limit', () => {
     writeFileSync(path.join(dir, 'label.md'), `# T\n${'x'.repeat(BACKGROUND_MAX_CHARS * 5)}`);

@@ -2,6 +2,7 @@ import 'server-only';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import type { AgentId, AgentRegistry, AgentSpec, LoadRegistryOptions, PublicAgent, SpecIssue } from '@/shared/contracts';
+import { isHostedCopy } from '@/server/hosted';
 import { readBackground, resolveBackgroundDir } from './background';
 import { AgentSpecError } from './errors';
 import { parseAgentSpec } from './parse';
@@ -162,7 +163,8 @@ let cached: { key: string; registry: AgentRegistry } | undefined;
 /** Changes whenever the folder, a spec or background file's mtime or size, or the list of either changes. */
 function fingerprint(specsDir: string, publicDir: string, backgroundDir: string): string {
   const parts = [specsDir, publicDir, backgroundDir];
-  for (const fileName of listBackgroundFiles(backgroundDir)) {
+  // A hosted copy never reads background reading (readBackground), so it does not list the folder either.
+  for (const fileName of isHostedCopy() ? [] : listBackgroundFiles(backgroundDir)) {
     try {
       const stats = statSync(join(backgroundDir, fileName));
       parts.push(`background/${fileName}\t${stats.mtimeMs}\t${stats.size}`);

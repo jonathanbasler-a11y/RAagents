@@ -1,6 +1,7 @@
 import 'server-only';
 import { readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { isHostedCopy } from '@/server/hosted';
 import type { AgentBackground } from '@/shared/contracts';
 
 // Background reading the workspace owner keeps beside the app, never in the repository: one
@@ -74,8 +75,14 @@ export function parseBackground(raw: string): ParsedBackground {
   return { ok: true, background: { title, text, demoQuestions } };
 }
 
-/** `<dir>/<id>.md`: none when the folder or the file does not exist; skipped (with the reason) when it cannot be read or parsed. */
-export function readBackground(dir: string, id: string): BackgroundRead {
+/**
+ * `<dir>/<id>.md`: none when the folder or the file does not exist; skipped (with the reason) when it cannot be read or parsed.
+ * On a hosted copy it is always none and no file is touched (see below).
+ */
+export function readBackground(dir: string, id: string, env: Readonly<Record<string, string | undefined>> = process.env): BackgroundRead {
+  // Hard guard: storage and settings on the copy hosted for a team are readable by a whole group, so private background
+  // reading must never be loaded there, whatever AGENT_BACKGROUND_DIR says. It stays on the owner's Mac copy.
+  if (isHostedCopy(env)) return { kind: 'none' };
   const file = join(dir, `${id}.md`);
   let raw: string;
   try {
