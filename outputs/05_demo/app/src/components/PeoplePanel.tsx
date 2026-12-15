@@ -123,9 +123,10 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
     };
   }, [loadRequest]);
 
-  // The "Copied" (or the failure) note goes after a few seconds; the timer is cleared on unmount or when the note changes.
+  // "Copied" goes after a few seconds; the timer is cleared on unmount or when the note changes. A failure stays until the
+  // next copy or reload: it tells the admin what to do instead, and four seconds is too short to read it.
   useEffect(() => {
-    if (invitationNote === null) return;
+    if (invitationNote === null || invitationNote.failed) return;
     const timer = setTimeout(() => setInvitationNote(null), 4000);
     return () => clearTimeout(timer);
   }, [invitationNote]);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountsApi } from '@/client/accounts-client';
@@ -384,6 +384,32 @@ describe('PeoplePanel invitations and refused sign-ins', () => {
     expect(text.startsWith('Your access to the Digital Human Hybrid Team workspace\n\nHello,')).toBe(true);
     expect(text).toContain(`"${LABEL}"`);
     expect(await screen.findByText('Copied')).toBeInTheDocument();
+  });
+
+  it('lets "Copied" go after a few seconds but keeps a failure until the next action', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('clipboard refused'));
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      stubClipboard(writeText);
+      render(<PeoplePanel client={companyClient([COMPANY_ADMIN, person('jane.doe', 'invited')])} />);
+      const button = await screen.findByRole('button', { name: 'Copy invitation for jane.doe' });
+      await user.click(button);
+      expect(await screen.findByText('Copied')).toBeInTheDocument();
+      await act(async () => {
+        vi.advanceTimersByTime(4100);
+      });
+      expect(screen.queryByText('Copied')).not.toBeInTheDocument();
+      await user.click(button);
+      const failure = 'Could not copy: use Send invitation, or copy the text by hand.';
+      expect(await screen.findByText(failure)).toBeInTheDocument();
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(screen.getByText(failure)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says so, in the row, when the invitation cannot be copied, and names the other ways', async () => {
