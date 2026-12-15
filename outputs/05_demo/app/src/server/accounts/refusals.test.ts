@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { createRefusalCounter } from './refusals';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRefusalCounter, getRefusalCounter } from './refusals';
 
 function counter() {
   let clock = Date.parse('2026-12-01T08:00:00.000Z');
@@ -44,5 +44,24 @@ describe('createRefusalCounter', () => {
     c.note('disabled');
     c.summary().counts[0].count = 99;
     expect(c.summary().counts[0].count).toBe(1);
+  });
+});
+
+describe('getRefusalCounter', () => {
+  afterEach(() => {
+    delete (globalThis as Record<symbol, unknown>)[Symbol.for('hybrid-team-chat.sign-in-refusals')];
+  });
+
+  it('is the same counter on every call', () => {
+    expect(getRefusalCounter()).toBe(getRefusalCounter());
+  });
+
+  it('is the same counter in a second copy of the module, as in a second route bundle', async () => {
+    const first = getRefusalCounter();
+    vi.resetModules();
+    const second = (await import('./refusals')).getRefusalCounter();
+    expect(second).toBe(first);
+    first.note('disabled');
+    expect(second.summary().counts.map((entry) => entry.code)).toEqual(['disabled']);
   });
 });

@@ -19,14 +19,8 @@ describe('invitationMail', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it('ends with the notice line when there is one, and has none otherwise', () => {
-    expect(invitationMail({ ...INPUT, notice: 'Practice copy: fictional material only.' }).body.trimEnd().endsWith('Practice copy: fictional material only.')).toBe(true);
-    expect(invitationMail(INPUT).body).not.toContain('Practice copy');
-    expect(invitationMail({ ...INPUT, notice: '  ' }).body.trimEnd()).toBe(invitationMail(INPUT).body.trimEnd());
-  });
-
   it('builds a mailto that decodes back to the address, the subject and the body', () => {
-    const { subject, body, mailto } = invitationMail({ ...INPUT, notice: 'a & b = c?' });
+    const { subject, body, mailto } = invitationMail(INPUT);
     expect(mailto.startsWith('mailto:jane.doe%40example.com?subject=')).toBe(true);
     expect(mailto).not.toContain('+');
     expect(mailto).not.toMatch(/ |\n/);
@@ -35,5 +29,27 @@ describe('invitationMail', () => {
     const parts = Object.fromEntries(query.split('&').map((pair) => pair.split('=').map(decodeURIComponent) as [string, string]));
     expect(parts.subject).toBe(subject);
     expect(parts.body.replace(/\r\n/g, '\n')).toBe(body);
+  });
+
+  it('round-trips ?, &, %, + and a line break in the address and the label, with CRLF in the mailto body', () => {
+    const to = 'a?b&c%d+e@example.com';
+    const companyLabel = 'Sign in?&%+\nwith "x"';
+    const { subject, body, mailto } = invitationMail({ to, appUrl: 'https://team.example.org', companyLabel });
+    const at = mailto.indexOf('?');
+    expect(decodeURIComponent(mailto.slice('mailto:'.length, at))).toBe(to);
+    const parts = Object.fromEntries(
+      mailto
+        .slice(at + 1)
+        .split('&')
+        .map((pair) => {
+          const eq = pair.indexOf('=');
+          return [pair.slice(0, eq), decodeURIComponent(pair.slice(eq + 1))];
+        }),
+    );
+    expect(parts.subject).toBe(subject);
+    expect(parts.body).toBe(body.replace(/\n/g, '\r\n'));
+    expect(parts.body.replace(/\r\n/g, '\n')).toBe(body);
+    expect(body).toContain(`"${companyLabel}"`);
+    expect(parts.body).toContain('"Sign in?&%+\r\nwith "x""');
   });
 });

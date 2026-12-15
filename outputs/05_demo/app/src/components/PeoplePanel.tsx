@@ -52,7 +52,7 @@ function roleText(person: PersonSummary): string {
 const REFUSAL_WORDS: Record<CountedRefusal, string> = {
   not_listed: 'Not on the list',
   identity_mismatch: 'Linked to a different company account',
-  disabled: 'Disabled',
+  disabled: 'A disabled person tried to sign in',
   no_email: 'The provider sent no e-mail address',
   unverified_email: 'E-mail not verified at the provider',
 };
@@ -83,8 +83,8 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
   /** With company sign-in: the text of the provider button (for the invitation) and the refused sign-ins counted so far. */
   const [companyLabel, setCompanyLabel] = useState<string | undefined>(undefined);
   const [refusals, setRefusals] = useState<RefusalSummary | undefined>(undefined);
-  /** The id of the row whose invitation text was just copied; its live region says "Copied". */
-  const [copiedInvitation, setCopiedInvitation] = useState<string | null>(null);
+  /** The row whose invitation was just copied (or could not be); its live region says so. Cleared on a reload and after a few seconds. */
+  const [invitationNote, setInvitationNote] = useState<{ username: string; failed: boolean } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
@@ -113,6 +113,7 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
         setCompanyLabel(result.data.companyLabel);
         setRefusals(result.data.refusals);
         setLoadError(null);
+        setInvitationNote(null);
       } else {
         setLoadError(result.message);
       }
@@ -121,6 +122,13 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
       cancelled = true;
     };
   }, [loadRequest]);
+
+  // The "Copied" (or the failure) note goes after a few seconds; the timer is cleared on unmount or when the note changes.
+  useEffect(() => {
+    if (invitationNote === null) return;
+    const timer = setTimeout(() => setInvitationNote(null), 4000);
+    return () => clearTimeout(timer);
+  }, [invitationNote]);
 
   const reload = () => setLoadRequest((count) => count + 1);
 
@@ -271,9 +279,9 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
     const { subject, body } = invitationFor(person);
     try {
       await navigator.clipboard.writeText(`${subject}\n\n${body}`);
-      setCopiedInvitation(person.username);
+      setInvitationNote({ username: person.username, failed: false });
     } catch {
-      setCopiedInvitation(null);
+      setInvitationNote({ username: person.username, failed: true });
     }
   }
 
@@ -334,7 +342,13 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
                         >
                           Copy invitation
                         </button>{' '}
-                        <span aria-live="polite">{copiedInvitation === person.username ? 'Copied' : ''}</span>{' '}
+                        <span aria-live="polite">
+                          {invitationNote?.username === person.username
+                            ? invitationNote.failed
+                              ? 'Could not copy: use Send invitation, or copy the text by hand.'
+                              : 'Copied'
+                            : ''}
+                        </span>{' '}
                       </>
                     ) : null}
                     {person.signIn === 'company' && person.status === 'active' ? (

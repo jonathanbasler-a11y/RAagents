@@ -311,15 +311,33 @@ describe('the count of refused company sign-ins', () => {
     expect(summary(ctx).counts.map((entry) => entry.code)).toEqual(['no_email', 'unverified_email']);
   });
 
-  it('does not count a person who declined at the provider, a stale sign-in, or a successful one', async () => {
+  it('does not count a person who declined at the provider, a stale sign-in, a provider failure, or a successful one', async () => {
     const ctx = setup();
     const started = await start(ctx.harness.deps);
     const state = new URL(location(started)).searchParams.get('state')!;
     await getCompanySignInCallback(callback(new URLSearchParams({ error: 'access_denied', state }), signInCookieOf(started)), ctx.harness.deps);
     await getCompanySignInCallback(callback(new URLSearchParams({ state: 'x' }), null), ctx.harness.deps);
+    ctx.provider.state.next = { tokenStatus: 500 };
+    await signIn(ctx);
+    ctx.provider.state.next = {};
     await signIn(ctx);
     expect(summary(ctx).counts).toEqual([]);
-    expect(ctx.log.warn).not.toHaveBeenCalled();
+    // The provider problem is logged as a provider problem, and nothing else is logged.
+    expect(ctx.log.warn.mock.calls.map((call) => String(call[0]))).toEqual(['[accounts] a company sign-in could not be completed: provider']);
+  });
+
+  it('a provider problem logged in the same minute does not hide a refusal from the log: the two limits are separate', async () => {
+    const ctx = setup();
+    ctx.provider.state.next = { tokenStatus: 500 };
+    await signIn(ctx);
+    ctx.provider.state.next = {};
+    ctx.provider.state.person = { sub: 'sub-john', email: 'john@example.test', name: 'John' };
+    await signIn(ctx);
+    expect(ctx.log.warn.mock.calls.map((call) => String(call[0]))).toEqual([
+      '[accounts] a company sign-in could not be completed: provider',
+      '[accounts] company sign-in refused: not_listed',
+    ]);
+    expect(summary(ctx).counts.map((entry) => entry.code)).toEqual(['not_listed']);
   });
 
   it('logs a refusal at most once a minute, and counts every one', async () => {

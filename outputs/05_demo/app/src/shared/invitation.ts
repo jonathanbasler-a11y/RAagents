@@ -10,17 +10,7 @@ export interface InvitationMail {
   mailto: string;
 }
 
-export function invitationMail({
-  to,
-  appUrl,
-  companyLabel,
-  notice,
-}: {
-  to: string;
-  appUrl: string;
-  companyLabel: string;
-  notice?: string;
-}): InvitationMail {
+export function invitationMail({ to, appUrl, companyLabel }: { to: string; appUrl: string; companyLabel: string }): InvitationMail {
   const subject = 'Your access to the Digital Human Hybrid Team workspace';
   const lines = [
     'Hello,',
@@ -33,8 +23,8 @@ export function invitationMail({
     '',
     'If the page says your account is not on the list, reply with the e-mail address your company login uses, and I will add it.',
   ];
-  if (notice !== undefined && notice.trim() !== '') lines.push('', notice.trim());
   const body = lines.join('\n');
-  const mailto = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  // RFC 6068: line breaks in a mailto body are CRLF.
+  const mailto = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body.replace(/\n/g, '\r\n'))}`;
   return { subject, body, mailto };
 }
