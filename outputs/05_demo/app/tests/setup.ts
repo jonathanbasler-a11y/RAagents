@@ -4,9 +4,10 @@
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach } from 'vitest';
-import { blockNetwork, stripModelCredentials } from './offline';
+import { blockNetwork, stripHostedSettings, stripModelCredentials } from './offline';
 
 stripModelCredentials(process.env);
+stripHostedSettings(process.env);
 // Background reading is local material (src/server/agents/background.ts). Point it at a folder that
 // does not exist, so a file kept in a checkout's .data/background never changes a test's result.
 process.env.AGENT_BACKGROUND_DIR = path.join(tmpdir(), 'raagents-tests-no-background');
