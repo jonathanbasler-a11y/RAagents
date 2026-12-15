@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeProvider, type FakeProvider } from '@/server/accounts/oidc-test-support';
 import { getPasswordPage, postPassword } from './account-password';
-import { ADMIN_EMAIL, accountHarness, companySetting, formPost, withSession, type AccountHarness } from './account-test-support';
+import { ADMIN_EMAIL, T0, accountHarness, companySetting, formPost, withSession, type AccountHarness } from './account-test-support';
 import { getCompanySignInCallback, getCompanySignInStart } from './company-sign-in';
 import { getLoginPage } from './sign-in';
 
@@ -265,5 +265,91 @@ describe('the login and password pages with company sign-in', () => {
     expect(getPasswordPage(withSession('/account/password', sessionValue), ctx.harness.deps).status).toBe(404);
     const post = formPost('/api/account/password', { current: 'x', password: 'y', repeat: 'y' }, { cookie: `__Host-raagents_session=${sessionValue}` });
     expect((await postPassword(post, ctx.harness.deps)).status).toBe(404);
+  });
+});
+
+describe('the count of refused company sign-ins', () => {
+  const summary = (ctx: ReturnType<typeof setup>) => ctx.harness.deps.signInRefusals.summary();
+
+  it('counts a person who is not on the list, and logs the code only', async () => {
+    const ctx = setup();
+    ctx.provider.state.person = { sub: 'sub-john', email: 'john@example.test', name: 'John' };
+    await signIn(ctx);
+    expect(summary(ctx).counts).toEqual([{ code: 'not_listed', count: 1, lastAt: T0.toISOString() }]);
+    expect(ctx.log.warn).toHaveBeenCalledTimes(1);
+    const text = String(ctx.log.warn.mock.calls[0][0]);
+    expect(text).toBe('[accounts] company sign-in refused: not_listed');
+    expect(text).not.toContain('@');
+  });
+
+  it('counts the admin of earlier settings as not listed too', async () => {
+    const ctx = setup('owner');
+    ctx.provider.state.person = { sub: 'sub-owner', email: ADMIN_EMAIL, name: 'Owner' };
+    await signIn(ctx);
+    expect(summary(ctx).counts.map((entry) => entry.code)).toEqual(['not_listed']);
+  });
+
+  it('counts a disabled person and an identity mismatch', async () => {
+    const ctx = setup();
+    await signIn(ctx);
+    ctx.provider.state.person = { ...ctx.provider.state.person, sub: 'sub-other' };
+    await signIn(ctx);
+    ctx.harness.store.setPersonDisabled({ username: 'jane.doe', disabled: true, actor: 'admin' });
+    await signIn(ctx);
+    expect(summary(ctx).counts.map((entry) => [entry.code, entry.count])).toEqual([
+      ['identity_mismatch', 1],
+      ['disabled', 1],
+    ]);
+  });
+
+  it('counts the provider sending no e-mail address, and an unverified one', async () => {
+    const ctx = setup();
+    ctx.provider.state.person = { sub: 'sub-jane', name: 'Jane Doe' };
+    await signIn(ctx);
+    ctx.provider.state.person = { sub: 'sub-jane', email: 'jane.doe@example.test', email_verified: false };
+    await signIn(ctx);
+    expect(summary(ctx).counts.map((entry) => entry.code)).toEqual(['no_email', 'unverified_email']);
+  });
+
+  it('does not count a person who declined at the provider, a stale sign-in, a provider failure, or a successful one', async () => {
+    const ctx = setup();
+    const started = await start(ctx.harness.deps);
+    const state = new URL(location(started)).searchParams.get('state')!;
+    await getCompanySignInCallback(callback(new URLSearchParams({ error: 'access_denied', state }), signInCookieOf(started)), ctx.harness.deps);
+    await getCompanySignInCallback(callback(new URLSearchParams({ state: 'x' }), null), ctx.harness.deps);
+    ctx.provider.state.next = { tokenStatus: 500 };
+    await signIn(ctx);
+    ctx.provider.state.next = {};
+    await signIn(ctx);
+    expect(summary(ctx).counts).toEqual([]);
+    // The provider problem is logged as a provider problem, and nothing else is logged.
+    expect(ctx.log.warn.mock.calls.map((call) => String(call[0]))).toEqual(['[accounts] a company sign-in could not be completed: provider']);
+  });
+
+  it('a provider problem logged in the same minute does not hide a refusal from the log: the two limits are separate', async () => {
+    const ctx = setup();
+    ctx.provider.state.next = { tokenStatus: 500 };
+    await signIn(ctx);
+    ctx.provider.state.next = {};
+    ctx.provider.state.person = { sub: 'sub-john', email: 'john@example.test', name: 'John' };
+    await signIn(ctx);
+    expect(ctx.log.warn.mock.calls.map((call) => String(call[0]))).toEqual([
+      '[accounts] a company sign-in could not be completed: provider',
+      '[accounts] company sign-in refused: not_listed',
+    ]);
+    expect(summary(ctx).counts.map((entry) => entry.code)).toEqual(['not_listed']);
+  });
+
+  it('logs a refusal at most once a minute, and counts every one', async () => {
+    const ctx = setup();
+    ctx.provider.state.person = { sub: 'sub-john', email: 'john@example.test', name: 'John' };
+    await signIn(ctx);
+    await signIn(ctx);
+    expect(ctx.log.warn).toHaveBeenCalledTimes(1);
+    expect(summary(ctx).counts[0].count).toBe(2);
+    ctx.harness.advance(60_000);
+    await signIn(ctx);
+    expect(ctx.log.warn).toHaveBeenCalledTimes(2);
+    expect(summary(ctx).counts[0].count).toBe(3);
   });
 });

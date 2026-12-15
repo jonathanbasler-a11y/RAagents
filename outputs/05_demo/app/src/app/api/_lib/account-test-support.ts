@@ -3,6 +3,7 @@
 import { createAttemptThrottle, type AccessSetting } from '@/server/access-gate';
 import { createPasswordHasher } from '@/server/accounts/crypto';
 import { SIGN_IN_TRANSACTION_TTL_MS, createOidcClient, createTransactionStore } from '@/server/accounts/oidc';
+import { createRefusalCounter } from '@/server/accounts/refusals';
 import { FAKE_CLIENT_ID, FAKE_ISSUER, FAKE_REDIRECT } from '@/server/accounts/oidc-test-support';
 import { createAccountStore, type AccountStore } from '@/server/accounts/store';
 import { migrateChatSchema } from '@/server/chat/schema';
@@ -70,6 +71,7 @@ export function accountHarness(options: { setting?: AccessSetting; hops?: 0 | 1;
     passwordThrottle: createAttemptThrottle({ windowMs: 15 * 60 * 1000, maxKeys: 1000 }),
     oidc: createOidcClient({ fetch: options.oidcFetch, now }),
     signInTransactions: createTransactionStore({ ttlMs: SIGN_IN_TRANSACTION_TTL_MS, maxEntries: 100 }),
+    signInRefusals: createRefusalCounter({ now }),
     newOneTimePassword: () => `k7qm-2xvd-9hpt-${String(++oneTimes).padStart(4, '2')}`,
     newSessionToken: () => String(++tokens).padStart(43, 'T'),
     now,

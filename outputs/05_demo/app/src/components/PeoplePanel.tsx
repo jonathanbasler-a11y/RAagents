@@ -8,10 +8,13 @@ import {
   checkUsername,
   normalizeEmail,
   normalizeUsername,
+  type CountedRefusal,
   type OneTimePasswordResponse,
   type PersonSummary,
+  type RefusalSummary,
   type SignInMethod,
 } from '@/shared/accounts';
+import { invitationMail } from '@/shared/invitation';
 
 // The People page of a hosted copy with sign-in: the admin creates people, resets a password, disables and enables. A
 // one-time password is shown once, in a box the admin closes; it lives only in this component's state, never in a URL,
@@ -45,6 +48,15 @@ function roleText(person: PersonSummary): string {
   return person.role === 'admin' ? 'Admin' : 'Member';
 }
 
+/** Plain words for each counted refusal. */
+const REFUSAL_WORDS: Record<CountedRefusal, string> = {
+  not_listed: 'Not on the list',
+  identity_mismatch: 'Linked to a different company account',
+  disabled: 'A disabled person tried to sign in',
+  no_email: 'The provider sent no e-mail address',
+  unverified_email: 'E-mail not verified at the provider',
+};
+
 type Pending = { username: string; action: 'reset' | 'disable' | 'reinvite' } | null;
 
 /** The label of the row button that asked for this confirmation. */
@@ -68,6 +80,11 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
   const [people, setPeople] = useState<PersonSummary[] | undefined>(undefined);
   /** How people sign in to this copy, as the server says; unknown (and no form shown) until the list has loaded. */
   const [signIn, setSignIn] = useState<SignInMethod | undefined>(undefined);
+  /** With company sign-in: the text of the provider button (for the invitation) and the refused sign-ins counted so far. */
+  const [companyLabel, setCompanyLabel] = useState<string | undefined>(undefined);
+  const [refusals, setRefusals] = useState<RefusalSummary | undefined>(undefined);
+  /** The row whose invitation was just copied (or could not be); its live region says so. Cleared on a reload and after a few seconds. */
+  const [invitationNote, setInvitationNote] = useState<{ username: string; failed: boolean } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
@@ -93,7 +110,10 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
       if (result.ok) {
         setPeople(result.data.people);
         setSignIn(result.data.signIn);
+        setCompanyLabel(result.data.companyLabel);
+        setRefusals(result.data.refusals);
         setLoadError(null);
+        setInvitationNote(null);
       } else {
         setLoadError(result.message);
       }
@@ -102,6 +122,14 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
       cancelled = true;
     };
   }, [loadRequest]);
+
+  // "Copied" goes after a few seconds; the timer is cleared on unmount or when the note changes. A failure stays until the
+  // next copy or reload: it tells the admin what to do instead, and four seconds is too short to read it.
+  useEffect(() => {
+    if (invitationNote === null || invitationNote.failed) return;
+    const timer = setTimeout(() => setInvitationNote(null), 4000);
+    return () => clearTimeout(timer);
+  }, [invitationNote]);
 
   const reload = () => setLoadRequest((count) => count + 1);
 
@@ -243,6 +271,21 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
     }
   }
 
+  // The invitation names the address this page is open on: read in the browser, so the repository holds no host. The
+  // hosted notice is not available here, so the text carries none.
+  const invitationFor = (person: PersonSummary) =>
+    invitationMail({ to: person.email ?? person.username, appUrl: window.location.origin, companyLabel: companyLabel ?? 'Sign in' });
+
+  async function copyInvitation(person: PersonSummary) {
+    const { subject, body } = invitationFor(person);
+    try {
+      await navigator.clipboard.writeText(`${subject}\n\n${body}`);
+      setInvitationNote({ username: person.username, failed: false });
+    } catch {
+      setInvitationNote({ username: person.username, failed: true });
+    }
+  }
+
   let list;
   if (people === undefined) {
     list =
@@ -287,6 +330,28 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
               <td>
                 {person.managedBy === 'server' ? null : (
                   <>
+                    {person.signIn === 'company' && person.status === 'invited' ? (
+                      <>
+                        <a className="btn btn-quiet btn-sm" href={invitationFor(person).mailto} aria-label={`Send invitation to ${person.username}`}>
+                          Send invitation
+                        </a>{' '}
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-sm"
+                          aria-label={`Copy invitation for ${person.username}`}
+                          onClick={() => void copyInvitation(person)}
+                        >
+                          Copy invitation
+                        </button>{' '}
+                        <span aria-live="polite">
+                          {invitationNote?.username === person.username
+                            ? invitationNote.failed
+                              ? 'Could not copy: use Send invitation, or copy the text by hand.'
+                              : 'Copied'
+                            : ''}
+                        </span>{' '}
+                      </>
+                    ) : null}
                     {person.signIn === 'company' && person.status === 'active' ? (
                       <>
                         <button
@@ -429,6 +494,31 @@ export function PeoplePanel({ client = defaultClient }: { client?: AccountsApi }
           </button>
         </p>
       ) : null}
+      {refusals === undefined ? null : (
+        <div className="people-refusals">
+          {refusals.counts.length === 0 ? (
+            <p>Refused company sign-ins since {formatDate(refusals.since)}: none.</p>
+          ) : (
+            <>
+              <p>Refused company sign-ins since {formatDate(refusals.since)}:</p>
+              <ul>
+                {refusals.counts.map((entry) => (
+                  <li key={entry.code}>
+                    {REFUSAL_WORDS[entry.code]}: {entry.count} (last {formatDate(entry.lastAt)})
+                  </li>
+                ))}
+              </ul>
+              {refusals.counts.some((entry) => entry.code === 'not_listed') ? (
+                <p className="note">
+                  Usually their company login reports a different address than the one added here. Ask them which address it shows, add that address, and
+                  disable the old entry.
+                </p>
+              ) : null}
+            </>
+          )}
+          <p className="note">The count starts again when the server restarts.</p>
+        </div>
+      )}
       {list}
     </section>
   );

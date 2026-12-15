@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createAttemptThrottle, readAccessSetting, type AccessSetting, type AttemptThrottle } from '@/server/access-gate';
 import { newOneTimePassword, newSessionToken, type PasswordHasher } from '@/server/accounts/crypto';
 import { SIGN_IN_TRANSACTION_TTL_MS, createOidcClient, createTransactionStore, type OidcClient, type TransactionStore } from '@/server/accounts/oidc';
+import { getRefusalCounter, type RefusalCounter } from '@/server/accounts/refusals';
 import { getAccountStore, getPasswordHasher } from '@/server/accounts/runtime';
 import type { AccountStore } from '@/server/accounts/store';
 
@@ -20,6 +21,8 @@ export interface AccountDeps {
   /** Company sign-in: the provider client, and the sign-ins in progress (src/server/accounts/oidc.ts). */
   oidc: OidcClient;
   signInTransactions: TransactionStore;
+  /** Company sign-ins refused, counted by code for the People page (src/server/accounts/refusals.ts). */
+  signInRefusals: Pick<RefusalCounter, 'note' | 'summary'>;
   newOneTimePassword: () => string;
   newSessionToken: () => string;
   now: () => Date;
@@ -45,6 +48,7 @@ export function accountDeps(): AccountDeps {
     passwordThrottle,
     oidc,
     signInTransactions,
+    signInRefusals: getRefusalCounter(),
     newOneTimePassword,
     newSessionToken,
     now: () => new Date(),

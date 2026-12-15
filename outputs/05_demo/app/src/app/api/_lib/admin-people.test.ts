@@ -187,6 +187,22 @@ describe('the People API with company sign-in', () => {
     expect((await json<PeopleResponse>(await getPeople(withSession('/api/admin/people', admin), harness.deps))).signIn).toBe('password');
   });
 
+  it('sends the refusal count and the provider button text with company sign-in', async () => {
+    const { harness, admin } = companySetup();
+    harness.deps.signInRefusals.note('not_listed');
+    const body = await json<PeopleResponse>(await getPeople(withSession('/api/admin/people', admin), harness.deps));
+    expect(body.companyLabel).toBe('Sign in with your company account');
+    expect(body.refusals?.counts).toEqual([{ code: 'not_listed', count: 1, lastAt: expect.any(String) }]);
+  });
+
+  it('sends neither with password sign-in', async () => {
+    const { harness, admin } = await setup();
+    harness.deps.signInRefusals.note('not_listed');
+    const body = await json<PeopleResponse>(await getPeople(withSession('/api/admin/people', admin), harness.deps));
+    expect(body).not.toHaveProperty('refusals');
+    expect(body).not.toHaveProperty('companyLabel');
+  });
+
   it('adds a person by company e-mail: 201 with the person, and no password anywhere', async () => {
     const { harness, admin } = companySetup();
     const response = await postPerson(post('/api/admin/people', admin, { email: ' Jane.Doe@Example.TEST ' }), harness.deps);

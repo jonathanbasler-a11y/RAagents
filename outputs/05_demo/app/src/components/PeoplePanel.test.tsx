@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountsApi } from '@/client/accounts-client';
-import type { PersonSummary } from '@/shared/accounts';
+import type { PersonSummary, RefusalSummary } from '@/shared/accounts';
 import { PeoplePanel } from './PeoplePanel';
 
 const ADMIN: PersonSummary = {
@@ -47,7 +47,22 @@ function fakeClient(people: PersonSummary[] = [ADMIN, MEMBER], signIn: 'password
 
 const row = async (username: string) => (await screen.findByRole('cell', { name: username })).closest('tr') as HTMLElement;
 
+/** Puts back navigator.clipboard as it was before the test stubbed it. */
+let restoreClipboard: (() => void) | undefined;
+
+/** Stubs navigator.clipboard for one test. Call it after userEvent.setup(), which replaces the clipboard itself. */
+function stubClipboard(writeText: ReturnType<typeof vi.fn>) {
+  const before = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  restoreClipboard = () => {
+    if (before === undefined) delete (navigator as { clipboard?: unknown }).clipboard;
+    else Object.defineProperty(navigator, 'clipboard', before);
+  };
+}
+
 afterEach(() => {
+  restoreClipboard?.();
+  restoreClipboard = undefined;
   vi.unstubAllGlobals();
 });
 
@@ -165,7 +180,7 @@ describe('PeoplePanel', () => {
     const client = fakeClient();
     client.createPerson.mockResolvedValue(ok({ person: { ...MEMBER, username: 'member-two' }, oneTimePassword: 'k7qm-2xvd-9hpt-4wcn', expiresAt: 'x' }));
     const user = userEvent.setup();
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    stubClipboard(writeText);
     render(<PeoplePanel client={client} />);
 
     await user.type(await screen.findByLabelText('Username of the new person'), 'member-two');
@@ -304,5 +319,141 @@ describe('PeoplePanel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('The list of people could not be loaded. Could not reach the server.');
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await row('member-one')).toBeInTheDocument();
+  });
+});
+
+describe('PeoplePanel invitations and refused sign-ins', () => {
+  const COMPANY_ADMIN: PersonSummary = { ...ADMIN, signIn: 'company', email: 'owner@example.test' };
+  const person = (username: string, status: PersonSummary['status'], extra: Partial<PersonSummary> = {}): PersonSummary => ({
+    ...MEMBER,
+    username,
+    status,
+    signIn: 'company',
+    email: `${username}@example.test`,
+    oneTimeExpiresAt: null,
+    ...extra,
+  });
+  const LABEL = 'Sign in with your company account';
+  const NONE: RefusalSummary = { since: '2026-12-01T08:00:00.000Z', counts: [] };
+
+  function companyClient(people: PersonSummary[], refusals: RefusalSummary = NONE) {
+    const client = fakeClient(people, 'company');
+    client.listPeople.mockResolvedValue(ok({ people, signIn: 'company' as const, companyLabel: LABEL, refusals }));
+    return client;
+  }
+
+  it('offers the invitation only on invited company people the app manages', async () => {
+    const people = [
+      COMPANY_ADMIN,
+      person('invited-one', 'invited'),
+      person('active-one', 'active'),
+      person('disabled-one', 'disabled'),
+      person('password-one', 'invited', { signIn: 'password' }),
+    ];
+    render(<PeoplePanel client={companyClient(people)} />);
+    await row('invited-one');
+    expect(screen.getAllByRole('link', { name: /Send invitation/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Copy invitation/ })).toHaveLength(1);
+    expect(within(await row('invited-one')).getByRole('link', { name: 'Send invitation to invited-one' })).toBeInTheDocument();
+    for (const name of ['admin', 'active-one', 'disabled-one', 'password-one']) {
+      const cells = within(await row(name));
+      expect(cells.queryByRole('link', { name: /Send invitation/ }), name).not.toBeInTheDocument();
+      expect(cells.queryByRole('button', { name: /Copy invitation/ }), name).not.toBeInTheDocument();
+    }
+  });
+
+  it('builds the mailto from the address the page is open on and the provider button text', async () => {
+    render(<PeoplePanel client={companyClient([COMPANY_ADMIN, person('jane.doe', 'invited')])} />);
+    const link = await screen.findByRole('link', { name: 'Send invitation to jane.doe' });
+    expect(link).toHaveClass('btn', 'btn-quiet', 'btn-sm');
+    const href = link.getAttribute('href')!;
+    expect(href.startsWith('mailto:jane.doe%40example.test?subject=')).toBe(true);
+    const parts = new URLSearchParams(href.slice(href.indexOf('?') + 1).replace(/\+/g, '%2B'));
+    expect(parts.get('subject')).toBe('Your access to the Digital Human Hybrid Team workspace');
+    expect(parts.get('body')).toContain(window.location.origin);
+    expect(parts.get('body')).toContain(`"${LABEL}"`);
+  });
+
+  it('copies the invitation and says so', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    stubClipboard(writeText);
+    render(<PeoplePanel client={companyClient([COMPANY_ADMIN, person('jane.doe', 'invited')])} />);
+    await user.click(await screen.findByRole('button', { name: 'Copy invitation for jane.doe' }));
+    const text = writeText.mock.calls[0][0] as string;
+    expect(text.startsWith('Your access to the Digital Human Hybrid Team workspace\n\nHello,')).toBe(true);
+    expect(text).toContain(`"${LABEL}"`);
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
+  });
+
+  it('lets "Copied" go after a few seconds but keeps a failure until the next action', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('clipboard refused'));
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      stubClipboard(writeText);
+      render(<PeoplePanel client={companyClient([COMPANY_ADMIN, person('jane.doe', 'invited')])} />);
+      const button = await screen.findByRole('button', { name: 'Copy invitation for jane.doe' });
+      await user.click(button);
+      expect(await screen.findByText('Copied')).toBeInTheDocument();
+      await act(async () => {
+        vi.advanceTimersByTime(4100);
+      });
+      expect(screen.queryByText('Copied')).not.toBeInTheDocument();
+      await user.click(button);
+      const failure = 'Could not copy: use Send invitation, or copy the text by hand.';
+      expect(await screen.findByText(failure)).toBeInTheDocument();
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(screen.getByText(failure)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says so, in the row, when the invitation cannot be copied, and names the other ways', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('clipboard refused'));
+    const user = userEvent.setup();
+    stubClipboard(writeText);
+    render(<PeoplePanel client={companyClient([COMPANY_ADMIN, person('jane.doe', 'invited')])} />);
+    await user.click(await screen.findByRole('button', { name: 'Copy invitation for jane.doe' }));
+    expect(await within(await row('jane.doe')).findByText('Could not copy: use Send invitation, or copy the text by hand.')).toBeInTheDocument();
+    expect(screen.queryByText('Copied')).not.toBeInTheDocument();
+  });
+
+  it('says no sign-in was refused when the count is empty', async () => {
+    render(<PeoplePanel client={companyClient([COMPANY_ADMIN])} />);
+    expect(await screen.findByText(/^Refused company sign-ins since .*: none\.$/)).toBeInTheDocument();
+    expect(screen.queryByText(/Usually their company login/)).not.toBeInTheDocument();
+  });
+
+  it('lists each refusal in plain words, with the hint when someone was not on the list', async () => {
+    const refusals = {
+      since: '2026-12-01T08:00:00.000Z',
+      counts: [
+        { code: 'not_listed' as const, count: 3, lastAt: '2026-12-01T09:00:00.000Z' },
+        { code: 'unverified_email' as const, count: 1, lastAt: '2026-12-01T09:30:00.000Z' },
+      ],
+    };
+    render(<PeoplePanel client={companyClient([COMPANY_ADMIN], refusals)} />);
+    expect(await screen.findByText(/^Not on the list: 3 \(last /)).toBeInTheDocument();
+    expect(screen.getByText(/^E-mail not verified at the provider: 1 \(last /)).toBeInTheDocument();
+    expect(screen.getByText(/Ask them which address it shows, add that address, and disable the old entry\./)).toBeInTheDocument();
+    expect(screen.getByText(/starts again when the server restarts/)).toBeInTheDocument();
+  });
+
+  it('gives no hint when nobody was refused as not listed', async () => {
+    const refusals = { since: '2026-12-01T08:00:00.000Z', counts: [{ code: 'disabled' as const, count: 2, lastAt: '2026-12-01T09:00:00.000Z' }] };
+    render(<PeoplePanel client={companyClient([COMPANY_ADMIN], refusals)} />);
+    expect(await screen.findByText(/^A disabled person tried to sign in: 2 \(last /)).toBeInTheDocument();
+    expect(screen.queryByText(/Usually their company login/)).not.toBeInTheDocument();
+  });
+
+  it('shows no refusal line with password sign-in', async () => {
+    render(<PeoplePanel client={fakeClient()} />);
+    await row('member-one');
+    expect(screen.queryByText(/Refused company sign-ins/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Send invitation/ })).not.toBeInTheDocument();
   });
 });

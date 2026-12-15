@@ -52,8 +52,12 @@ export function getPeople(request: Request, deps: AccountDeps): Response {
   if (!admin.ok) return admin.response;
   try {
     const setting = deps.setting();
-    const signIn = setting.state === 'on' && setting.method === 'oidc' ? 'company' : 'password';
-    const body: PeopleResponse = { people: deps.store().listPeople(), signIn };
+    const people = deps.store().listPeople();
+    // The refusal count and the provider button's text belong to company sign-in only: with passwords neither is sent.
+    const body: PeopleResponse =
+      setting.state === 'on' && setting.method === 'oidc'
+        ? { people, signIn: 'company', refusals: deps.signInRefusals.summary(), companyLabel: setting.oidc.label }
+        : { people, signIn: 'password' };
     return json(body);
   } catch (error) {
     logFailure(deps.log, 'GET /api/admin/people', correlationId, error);
