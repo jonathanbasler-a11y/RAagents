@@ -75,11 +75,27 @@ export interface PersonSummary {
   openSessions: number;
 }
 
+/** The company sign-in refusals the server counts (src/server/accounts/refusals.ts); the others (denied, stale, many, provider) are not counted. */
+export const COUNTED_REFUSALS = ['not_listed', 'identity_mismatch', 'disabled', 'no_email', 'unverified_email'] as const;
+export type CountedRefusal = (typeof COUNTED_REFUSALS)[number];
+
+/** Refused company sign-ins since the server process started: codes and times only, never an e-mail, a name or a subject. */
+export interface RefusalSummary {
+  /** When the count began (ISO): the server's last start. */
+  since: string;
+  /** Only codes with at least one refusal, in the order of COUNTED_REFUSALS. */
+  counts: { code: CountedRefusal; count: number; lastAt: string }[];
+}
+
 /** GET /api/admin/people */
 export interface PeopleResponse {
   people: PersonSummary[];
   /** How people sign in to this copy: the People page adds them by username (password) or by company e-mail (company). */
   signIn: SignInMethod;
+  /** With company sign-in only: the refused sign-ins counted since the server started. */
+  refusals?: RefusalSummary;
+  /** With company sign-in only: the text of the provider button on the login page, which the invitation tells people to click. */
+  companyLabel?: string;
 }
 
 export const PERSON_ACTIONS = ['reset', 'disable', 'enable', 'reinvite'] as const;

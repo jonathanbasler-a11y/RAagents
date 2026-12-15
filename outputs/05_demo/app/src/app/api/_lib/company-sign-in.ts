@@ -3,7 +3,7 @@ import { safeNextPath, sessionCookieHeader } from '@/server/access-gate';
 import { OIDC_COOKIE, type OidcFailure } from '@/server/accounts/oidc';
 import { tokenHash } from '@/server/accounts/session-lookup';
 import { IdentityMismatchError } from '@/server/accounts/store';
-import { SESSION_TTL_MS } from '@/shared/accounts';
+import { SESSION_TTL_MS, type CountedRefusal } from '@/shared/accounts';
 import type { AccountDeps } from './account-deps';
 import { cookieFrom, plainText, seeOther } from './account-http';
 import { SIGN_IN_LIMITS } from './sign-in';
@@ -41,6 +41,22 @@ function noteProblem(log: AccountDeps['log'], code: string, nowMs: number): void
   log.warn(`[accounts] a company sign-in could not be completed: ${code}`);
 }
 
+const lastRefusalLogged = new WeakMap<object, number>();
+
+/** Counts a refusal for the People page, and logs its code at most once a minute (its own limit, apart from noteProblem's): the code, nothing else. */
+function noteRefusal(deps: AccountDeps, code: CountedRefusal, nowMs: number): void {
+  deps.signInRefusals.note(code);
+  if (nowMs - (lastRefusalLogged.get(deps.log) ?? Number.NEGATIVE_INFINITY) < 60_000) return;
+  lastRefusalLogged.set(deps.log, nowMs);
+  deps.log.warn(`[accounts] company sign-in refused: ${code}`);
+}
+
+/** The login page's answer to a refusal that is counted. */
+function refuse(deps: AccountDeps, code: CountedRefusal, nowMs: number, next: string): Response {
+  noteRefusal(deps, code, nowMs);
+  return backToLogin(code, next);
+}
+
 export async function getCompanySignInStart(request: Request, deps: AccountDeps): Promise<Response> {
   const setting = deps.setting();
   if (setting.state === 'misconfigured') return seeOther('/login?error=setup');
@@ -69,6 +85,7 @@ export async function getCompanySignInCallback(request: Request, deps: AccountDe
 
   const result = await deps.oidc.completeSignIn(setting.oidc, query, transaction);
   if (!result.ok) {
+    if (result.failure === 'no_email' || result.failure === 'unverified_email') return refuse(deps, result.failure, now.getTime(), next);
     if (result.failure !== 'denied') noteProblem(deps.log, result.failure, now.getTime());
     return backToLogin(result.failure, next);
   }
@@ -76,17 +93,19 @@ export async function getCompanySignInCallback(request: Request, deps: AccountDe
   const store = deps.store();
   const account = store.findIdentityAccount(identity.email);
   // The admin of earlier settings is nobody (as countedSession says): only the admin the settings name signs in as admin.
-  if (account === null || (account.managedBy === 'server' && account.username !== setting.admin.username)) return backToLogin('not_listed', next);
+  if (account === null || (account.managedBy === 'server' && account.username !== setting.admin.username)) {
+    return refuse(deps, 'not_listed', now.getTime(), next);
+  }
   if (account.disabled) {
     store.noteIdentityRefusal({ accountId: account.accountId, reason: 'disabled' });
-    return backToLogin('disabled', next);
+    return refuse(deps, 'disabled', now.getTime(), next);
   }
   try {
     store.bindIdentity({ accountId: account.accountId, issuer: identity.issuer, subject: identity.subject, displayName: identity.displayName });
   } catch (error) {
     if (!(error instanceof IdentityMismatchError)) throw error;
     store.noteIdentityRefusal({ accountId: account.accountId, reason: 'identity_mismatch' });
-    return backToLogin('identity_mismatch', next);
+    return refuse(deps, 'identity_mismatch', now.getTime(), next);
   }
 
   const opened = deps.signInThrottle.reserve([{ key: `opened:${account.accountId}`, limit: SIGN_IN_LIMITS.sessions }], now.getTime());
@@ -97,7 +116,7 @@ export async function getCompanySignInCallback(request: Request, deps: AccountDe
   } catch (error) {
     opened.refund();
     // Disabled while the provider was being asked: the database refused the session. The same answer as any refusal.
-    if (store.findIdentityAccount(identity.email)?.disabled) return backToLogin('disabled', next);
+    if (store.findIdentityAccount(identity.email)?.disabled) return refuse(deps, 'disabled', now.getTime(), next);
     throw error;
   }
   return seeOther(next, [sessionCookieHeader(sessionToken), CLEAR_SIGN_IN_COOKIE]);
